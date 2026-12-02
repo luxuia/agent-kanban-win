@@ -28,8 +28,8 @@
 </p>
 
 Agent Kanban is a desktop app that runs Claude Code, GitHub Copilot CLI,
-Antigravity, Grok Build, Pi, Kimi Code and OpenCode as tasks on a kanban
-board. Each task works on its own git branch. Agents can plan before they
+Antigravity, Grok Build, Pi, Kimi Code, OpenCode, Qoder CLI and WorkBuddy as
+tasks on a kanban board. Each task works on its own git branch. Agents can plan before they
 build, review each other's work, ask you questions and file tasks for one
 another, and you see every agent's progress, token usage and plan quota in
 one place.
@@ -144,9 +144,16 @@ it supports, installed and signed in. You don't need Go unless you
 | [Pi](https://pi.dev) (`pi`) | ✅ | ✅ | — |
 | Kimi Code (`kimi`) | ✅ | ✅ | — |
 | [OpenCode](https://opencode.ai) (`opencode`) | ✅ | ✅ | — |
+| [Qoder CLI](https://docs.qoder.com/zh/cli/acp) (`qodercli --acp`) | 🧪 | 🧪 | — |
+| WorkBuddy Code (`codebuddy --acp`) | 🧪 | 🧪 | — |
 | [Codex](https://github.com/openai/codex) | watched read-only | — | ✅ |
 
 ✅ tested · 🧪 implemented, being tested
+
+Qoder CLI and WorkBuddy run over ACP with your own sign-in and settings: sign
+in with `qodercli` / `codebuddy` first (or set `QODER_PERSONAL_ACCESS_TOKEN`).
+Their ACP handshake is checked end to end; turns against the real CLIs are
+still being tested.
 
 Grok Build, Pi, Kimi Code and OpenCode run with config of the board's own:
 they share your sign-in, providers and default model, but not your rules,

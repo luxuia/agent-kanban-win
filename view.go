@@ -70,6 +70,10 @@ func (p palette) agent(name string) ui.Color {
 		return pick(dark, "#9fb4c8", "#4a6378")
 	case "kimi":
 		return pick(dark, "#7fb2ff", "#2563c9")
+	case "qodercli":
+		return pick(dark, "#a9c9b0", "#3f8060")
+	case "workbuddy":
+		return pick(dark, "#d4b0d8", "#8d4f9c")
 	}
 	return p.muted
 }
@@ -171,9 +175,9 @@ func (b *board) sidebarView(c *ui.Context, p palette) {
 	ui.Column(c).Width(sidebarWidth).Shrink(0).Padding(0, 12, 14, 12).Gap(4).Children(func() {
 		if runtime.GOOS == "windows" { // native buttons are hidden: draw them at the left, as macOS does
 			ui.Row(c).Height(titleBarHeight-8).Gap(7).AlignItems(ui.Center).Padding(0, 2, 0, 0).Children(func() {
-				b.windowButton(c, "win-close", "#ff5f57", T("Close"), func() { b.win.Close() })
-				b.windowButton(c, "win-minimize", "#febc2e", T("Minimize"), func() { b.win.Minimize() })
-				b.windowButton(c, "win-maximize", "#28c840", T("Maximize"), func() { b.win.ToggleMaximize() })
+				b.windowButton(c, "win-close", "#ff5f57", "×", T("Close"), func() { b.win.Close() })
+				b.windowButton(c, "win-minimize", "#febc2e", "−", T("Minimize"), func() { b.win.Minimize() })
+				b.windowButton(c, "win-maximize", "#28c840", "□", T("Maximize"), func() { b.win.ToggleMaximize() })
 				ui.Box(c).Grow(1).DragWindow()
 			})
 		} else {
@@ -190,27 +194,31 @@ func (b *board) sidebarView(c *ui.Context, p palette) {
 		}
 		b.waitingRow(c, p)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(18, 6, 6, 6).Children(func() {
-			ui.Text(c, T("AGENTS")).FontSize(10.5).Bold().LetterSpacing(0.8).TextColor(p.muted)
-			label := T("Show all")
-			if b.showIdleAgents {
-				label = T("Hide idle")
-			}
-			if button(c, p, "show-idle", label, iconEye, ghost).Tooltip(T("Show CLIs with 0 tokens")).Height(22).Padding(0, 6).Clicked() {
-				b.showIdleAgents = !b.showIdleAgents
-			}
-		})
-		b.agentRow(c, p, "", T("All agents"))
-		for _, name := range []string{"claude", "codex", "antigravity", "copilot", "grok", "pi", "opencode", "kimi"} {
-			if !b.showIdleAgents {
-				_, total, _ := b.agentStats(name)
-				if total == 0 {
-					continue
+			ui.Text(c, T("PROJECTS")).FontSize(10.5).Bold().LetterSpacing(0.8).TextColor(p.muted).Grow(1)
+			if button(c, p, "new-project", "", iconPlus, ghost).Label(T("Add project")).Tooltip(T("Choose a folder to add as a project")).Height(22).Padding(0, 6).Clicked() {
+				if dir := pickFolder(b.dir); dir != "" {
+					b.addProject(dir)
 				}
 			}
-			b.agentRow(c, p, name, name)
+		})
+		ui.Scroll(c.Key("projects")).Grow(1).MinHeight(70).Padding(0, 6, 6, 6).Children(func() {
+			for _, pr := range b.Projects {
+				b.projectRow(c, p, pr)
+			}
+			zone := ui.Column(c.Key("project-drop")).FillWidth().Height(48).Gap(3).AlignItems(ui.Center).Justify(ui.Center).
+				Radius(controlRadius).Background(p.column).Margin(0, 0, 4, 0)
+			if files := zone.DroppedFiles(); len(files) > 0 {
+				b.dropFolders(files)
+			}
+			zone.Children(func() {
+				ui.Icon(c, iconFolder).Size(14, 14).TextColor(p.muted)
+				ui.Text(c, T("Drop a folder here")).FontSize(10.5).TextColor(p.muted)
+			})
+		})
+		if pr := b.project(b.ActiveProject); pr != nil {
+			b.projectConfig(c, p, pr)
 		}
 		b.schedulesView(c, p)
-		ui.Box(c).Grow(1)
 		b.terminalRow(c, p)
 		b.limitRow(c, p)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(6).Children(func() {
@@ -486,6 +494,7 @@ func (b *board) composerView(c *ui.Context, p palette) {
 		// Rows wrap: the composer is narrow while a task is open.
 		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 			ui.Select(c.Key("agent"), &b.agent, agentChoices).Label(T("Agent")).Width(130)
+			ui.Select(c.Key("context"), &b.contextChoice, b.projectChoices()).Label(T("Context")).Width(140).Tooltip(T("Attach a project's context and home directory to this task"))
 			ui.TextInput(c.Key("model"), &b.model).Placeholder(T("Model (default)")).Label(T("Model")).Width(140)
 			ui.Row(c).Grow(1).MinWidth(220).Gap(6).AlignItems(ui.Center).Children(func() {
 				if button(c, p, "choose-dir", "", iconFolder, ghost).Label(T("Choose folder")).Tooltip(T("Choose folder")).Clicked() {
@@ -572,7 +581,7 @@ func (b *board) columnView(c *ui.Context, p palette, s Status, tasks []*Task, se
 	col.Children(func() {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(0, 4, 2, 4).Tooltip(statusHint[s]).Children(func() {
 			statusDot(c, p.status(s), false)
-			ui.Text(c, string(s)).FontSize(12.5).Bold().MaxLines(1).Shrink(0)
+			ui.Text(c, T(string(s))).FontSize(12.5).Bold().MaxLines(1).Shrink(0)
 			ui.Text(c, fmt.Sprint(len(tasks)+len(sessions))).FontSize(11.5).TextColor(p.muted).FontFeatures("tnum").Shrink(0)
 			if s == Todo {
 				b.todoControls(c, p)
@@ -890,15 +899,13 @@ func (b *board) detailView(c *ui.Context, p palette, task *Task) {
 				dir = task.WS.Dir()
 			}
 			ui.Box(c).Grow(1)
-			for _, o := range []struct {
-				key, app string
-				icon     *ui.SVG
-			}{{"open-editor", editorApp(), iconCode}, {"open-terminal", terminalApp(), iconTerminal}} {
-				if button(c, p, o.key, "", o.icon, ghost).Label("Open in " + o.app).Tooltip("Open " + dir + " in " + o.app).Clicked() {
-					if err := openIn(o.app, dir); err != nil {
-						task.addLog("✗ opening it in " + o.app + ": " + err.Error())
-					}
+			if button(c, p, "open-editor", "", iconCode, ghost).Label("Open in " + editorApp()).Tooltip("Open " + dir + " in " + editorApp()).Clicked() {
+				if err := openIn(editorApp(), dir); err != nil {
+					task.addLog("✗ opening it in " + editorApp() + ": " + err.Error())
 				}
+			}
+			if button(c, p, "open-terminal", "", iconTerminal, ghost).Label(T("Terminal")).Tooltip(T("Open this task's CLI in an embedded terminal")).Clicked() {
+				b.tab = "Terminal"
 			}
 		})
 		if ws := task.WS; ws != nil {
@@ -992,6 +999,8 @@ func (b *board) detailView(c *ui.Context, p palette, task *Task) {
 			})
 		case "Changes":
 			b.changesView(c, p, task)
+		case "Terminal":
+			b.terminalView(c, p, task)
 		default:
 			logView(c, p, "log", append([]string{"› " + firstLine(task.Prompt)}, task.Log...))
 		}
@@ -1051,9 +1060,12 @@ const (
 
 // windowButton is a macOS-style traffic light drawn by the app on Windows,
 // where the native buttons were hidden. The click runs on the main thread.
-func (b *board) windowButton(c *ui.Context, key, color, label string, click func()) {
-	e := ui.ButtonBase(c.Key(key)).Label(label).Size(12, 12).Radius(6).
+func (b *board) windowButton(c *ui.Context, key, color, glyph, label string, click func()) {
+	e := ui.ButtonBase(c.Key(key)).Label(label).Size(15, 15).Radius(7).
 		Background(ui.Hex(color)).Center().Tooltip(label)
+	e.Children(func() {
+		ui.Text(c, glyph).FontSize(11).Bold().TextColor(ui.Hex("#13160f"))
+	})
 	if e.Clicked() && b.win != nil {
 		click()
 	}
@@ -1178,6 +1190,7 @@ func (b *board) detailWidth() float32 {
 // its changes once it has a branch.
 func detailTabs(t *Task) (tabs, labels []string) {
 	tabs, labels = []string{"Activity"}, []string{T("Activity")}
+	tabs, labels = append(tabs, "Terminal"), append(labels, T("Terminal"))
 	if n := len(t.Plans); n > 0 {
 		tabs, labels = append(tabs, "Plan"), append(labels, fmt.Sprintf(T("Plan · v%d"), n))
 	}

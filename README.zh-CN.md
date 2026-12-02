@@ -28,7 +28,7 @@
 </p>
 
 Agent Kanban 是一个桌面应用，把 Claude Code、GitHub Copilot CLI、Antigravity、
-Grok Build、Pi、Kimi Code 和 OpenCode 当作看板上的任务来运行。每个任务在自己的
+Grok Build、Pi、Kimi Code、OpenCode、Qoder CLI 和 WorkBuddy 当作看板上的任务来运行。每个任务在自己的
 git 分支上工作。agent 可以先计划再动手、互相审查对方的工作、向你提问、互相创建任务；
 每个 agent 的进度、token 用量和套餐额度都能在一个地方看到。
 
@@ -120,9 +120,15 @@ brew install --cask lzhgus/tap/agent-kanban
 | [Pi](https://pi.dev)（`pi`） | ✅ | ✅ | — |
 | Kimi Code（`kimi`） | ✅ | ✅ | — |
 | [OpenCode](https://opencode.ai)（`opencode`） | ✅ | ✅ | — |
+| [Qoder CLI](https://docs.qoder.com/zh/cli/acp)（`qodercli --acp`） | 🧪 | 🧪 | — |
+| WorkBuddy Code（`codebuddy --acp`） | 🧪 | 🧪 | — |
 | [Codex](https://github.com/openai/codex) | 只读查看 | — | ✅ |
 
 ✅ 已测试 · 🧪 已实现，测试中
+
+Qoder CLI 和 WorkBuddy 通过 ACP 运行，沿用你自己的登录和设置：先用 `qodercli` /
+`codebuddy` 登录（或设置 `QODER_PERSONAL_ACCESS_TOKEN`）。两者的 ACP 握手已端到端验证，
+真实 CLI 上的完整回合仍在做端到端测试。
 
 Grok Build、Pi、Kimi Code 和 OpenCode 运行时使用看板自己的配置：共用你的登录、
 模型服务商和默认模型，但不加载你的规则、hooks、插件、扩展和 MCP 服务器。它们的 token

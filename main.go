@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
@@ -50,6 +51,8 @@ type Task struct {
 	ID       int
 	Title    string
 	Prompt   string
+	Context  string // the project context attached when the task was filed
+	Project  int    // the project it came from; 0 when none
 	Agent    string
 	Model    string // empty: the CLI's default
 	Dir      string
@@ -190,6 +193,13 @@ type board struct {
 	// Schedules file tasks on a timetable (schedule.go).
 	Schedules      []*Schedule
 	NextScheduleID int
+	// Projects group tasks by folder, context and home directory.
+	Projects      []*Project
+	NextProjectID int
+	ActiveProject int
+	contextChoice string                     // the composer's context picker, by project name
+	terms         map[int]*terminal.Terminal // live task terminals, not saved
+	termErr       map[int]string
 
 	path            string
 	worktrees       string // where tasks' worktrees go
@@ -250,6 +260,13 @@ func newBoard(path string) *board {
 	if b.Placed == nil {
 		b.Placed = map[string]placement{}
 	}
+	if b.NextProjectID == 0 {
+		b.NextProjectID = 1
+	}
+	if b.contextChoice == "" {
+		b.contextChoice = "None"
+	}
+	b.terms = map[int]*terminal.Terminal{}
 	for _, t := range b.Tasks {
 		switch t.Status {
 		case Running: // the app quit under it
@@ -305,7 +322,18 @@ func (b *board) add(run bool) {
 	if title == "" {
 		title = firstLine(prompt)
 	}
+	dir := strings.TrimSpace(b.dir)
+	if p := b.projectNamed(b.contextChoice); p != nil {
+		if c := strings.TrimSpace(p.Context); c != "" {
+			prompt = c + "\n\n" + prompt
+		}
+		dir = p.Dir
+	}
 	t := b.file(title, prompt, b.agent, strings.TrimSpace(b.model))
+	t.Context = strings.TrimSpace(b.contextOf(b.contextChoice))
+	t.Project = b.projectID(b.contextChoice)
+	t.Dir = expandHome(dir)
+	b.LastDir = t.Dir
 	t.Lead = b.lead
 	b.title, b.prompt, b.lead = "", "", false
 	b.selected = t

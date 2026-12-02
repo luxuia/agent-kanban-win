@@ -63,9 +63,11 @@ var drivers = map[string]driver{
 	"pi":          runPi,
 	"opencode":    runOpencode,
 	"kimi":        runKimi,
+	"qodercli":    runQodercli,
+	"workbuddy":   runWorkbuddy,
 }
 
-var agentNames = []string{"claude", "antigravity", "copilot", "grok", "pi", "opencode", "kimi"}
+var agentNames = []string{"claude", "antigravity", "copilot", "grok", "pi", "opencode", "kimi", "qodercli", "workbuddy"}
 
 // rewindAgents can resume their conversation at an earlier point (EndRef),
 // so a turn can be undone.

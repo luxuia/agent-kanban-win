@@ -52,6 +52,12 @@ func fakeACP(name string) {
 		json.Unmarshal(config, &c)
 		mcp, _ := json.Marshal(c["mcp"])
 		fakeLog("args %s mcp=%s data=%v", strings.Join(os.Args[1:], " "), mcp, os.Getenv("XDG_DATA_HOME") != "")
+	case "qodercli", "codebuddy":
+		fakeLog("args %s", strings.Join(os.Args[1:], " "))
+		if name == "qodercli" && os.Getenv("FAKE_QODER_REJECT") != "" && len(os.Args) > 1 && os.Args[1] == "--acp" {
+			os.Stderr.WriteString("Unrecognized flag: --acp\n")
+			os.Exit(1)
+		}
 	}
 	in := bufio.NewScanner(os.Stdin)
 	out := json.NewEncoder(os.Stdout)

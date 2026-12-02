@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -20,7 +21,12 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	switch os.Getenv("FAKE_CLI") {
+	name := os.Getenv("FAKE_CLI")
+	if name == "" && len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "-fake=") {
+		name = strings.TrimPrefix(os.Args[1], "-fake=")
+		os.Args = append(os.Args[:1], os.Args[2:]...)
+	}
+	switch name {
 	case "agy":
 		fakeAgy()
 		os.Exit(0)
@@ -36,8 +42,8 @@ func TestMain(m *testing.M) {
 	case "pi":
 		fakePi()
 		os.Exit(0)
-	case "kimi", "opencode":
-		fakeACP(os.Getenv("FAKE_CLI"))
+	case "kimi", "opencode", "qodercli", "codebuddy":
+		fakeACP(name)
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -52,10 +58,16 @@ func fakeCLIs(t *testing.T) (logFile string) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	for _, name := range []string{"agy", "copilot", "grok", "pi", "kimi", "opencode"} {
+	for _, name := range []string{"agy", "copilot", "grok", "pi", "kimi", "opencode", "qodercli", "codebuddy"} {
 		script := fmt.Sprintf("#!/bin/sh\nFAKE_CLI=%s exec %q \"$@\"\n", name, exe)
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
+		}
+		if runtime.GOOS == "windows" { // LookPath ignores extensionless scripts on Windows
+			cmd := fmt.Sprintf("@echo off\r\n\"%s\" -fake=%s %%*\r\n", exe, name)
+			if err := os.WriteFile(filepath.Join(bin, name+".cmd"), []byte(cmd), 0o755); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
