@@ -304,17 +304,11 @@ func (w *Workspace) prepare(ctx context.Context, log emit) {
 			log("✗ copying " + rel + ": " + err.Error())
 			continue
 		}
-		var out []byte
-		err := errors.New("")
-		if runtime.GOOS == "darwin" { // a clone: instant, and no space taken, on one volume
-			out, err = exec.Command("cp", "-cR", src, dst).CombinedOutput()
-		}
-		if err != nil {
-			os.RemoveAll(dst) // what a clone that failed halfway left
-			out, err = exec.Command("cp", "-R", src, dst).CombinedOutput()
-		}
-		if err != nil {
-			log("✗ copying " + rel + ": " + firstLine(strings.TrimSpace(string(out))))
+		// Portable copy: macOS used `cp -cR` (an APFS clone) with a plain
+		// `cp -R` fallback, but Windows has no cp. Go handles all three OSes.
+		if err := copyTree(src, dst); err != nil {
+			os.RemoveAll(dst) // what a copy that failed halfway left
+			log("✗ copying " + rel + ": " + err.Error())
 		} else {
 			copied = append(copied, rel)
 		}
@@ -326,11 +320,17 @@ func (w *Workspace) prepare(ctx context.Context, log emit) {
 	if !fileExists(script) {
 		return
 	}
+	shell, err := posixShell() // /bin/sh on Unix; Git Bash on Windows
+	if err != nil {
+		log("── skipping " + setupScript + ": no POSIX shell (sh) found")
+		return
+	}
 	log("── running " + setupScript)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", script)
-	cmd.Dir, cmd.Env = w.Worktree, append(os.Environ(), "AGENT_KANBAN_SOURCE="+w.Repo)
+	cmd := exec.CommandContext(ctx, shell, script)
+	cmd.Dir = w.Worktree
+	cmd.Env = posixEnv(shell, append(os.Environ(), "AGENT_KANBAN_SOURCE="+w.Repo))
 	out2, err := cmd.CombinedOutput()
 	if s := strings.TrimSpace(string(out2)); s != "" {
 		lines := strings.Split(s, "\n")
@@ -395,5 +395,11 @@ var (
 
 // openIn opens a folder in an app.
 func openIn(app, dir string) error {
+	if runtime.GOOS == "windows" {
+		if app == "Terminal" || app == "iTerm" {
+			return exec.Command("cmd", "/c", "start", "", `cmd /k cd /d "`+dir+`"`).Run()
+		}
+		return exec.Command("explorer.exe", dir).Run()
+	}
 	return exec.Command("open", "-a", app, dir).Run()
 }

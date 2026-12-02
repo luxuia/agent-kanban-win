@@ -12,13 +12,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
-	"time"
 )
 
 // Usage is what one run spent. Only Claude Code reports a price; the others
@@ -78,18 +75,6 @@ var rewindAgents = map[string]bool{"claude": true}
 // reads them at its next step. Others get them in a turn after the one
 // running.
 var liveAgents = map[string]bool{"claude": true, "grok": true, "pi": true}
-
-// command starts bin in its own process group, so stopping a run also ends
-// the tools the agent spawned.
-// ponytail: unix only (Setpgid); a Windows build needs a job object here.
-func command(ctx context.Context, cwd, bin string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Dir = cwd
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 15 * time.Second
-	return cmd
-}
 
 // agentHome is a folder of the board's own for an agent's config, so the
 // agent runs apart from the user's: their rules, plugins and servers stay

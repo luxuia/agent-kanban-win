@@ -1,12 +1,16 @@
 package main
 
 // ── OpenCode ────────────────────────────────────────────────────────────────
-// `opencode acp --pure`, over ACP (acp.go), without the user's plugins and
-// with a config of the board's own on top of theirs: every tool allowed, its
-// own question tool off (it asks through the board's ask_user), no sharing,
-// snapshots or updates, and their MCP servers off. Their providers and
-// default model still apply. The prompt's reply carries the turn's token
-// counts. It takes no message mid-turn.
+// `opencode acp`, over ACP (acp.go), with a config of the board's own on top
+// of the user's: every tool allowed, its own question tool off (it asks
+// through the board's ask_user), no sharing, snapshots or updates, and their
+// MCP servers off. Their providers and default model still apply. The
+// prompt's reply carries the turn's token counts. It takes no message mid-turn.
+//
+// OpenCode 1.x needs `--pure` to leave the user's plugins out; OpenCode 2
+// removed that flag. A first failure naming --pure flips opencodeV2, and the
+// turn is retried with the 2.x command line. No version probe, no extra
+// process on the hot path, and the choice is remembered for the session.
 
 import (
 	"bytes"
@@ -15,17 +19,31 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 )
+
+var opencodeV2 atomic.Bool
 
 var opencode = &acpAgent{
 	label: "OpenCode",
 	bin:   "opencode",
-	args:  func(string) []string { return []string{"acp", "--pure"} },
-	env:   func(Task) ([]string, error) { return opencodeEnv() },
+	args: func(string) []string {
+		if opencodeV2.Load() {
+			return []string{"acp"}
+		}
+		return []string{"acp", "--pure"}
+	},
+	env: func(Task) ([]string, error) { return opencodeEnv() },
 }
 
 func runOpencode(ctx context.Context, t Task, log emit) (result, error) {
-	return opencode.run(ctx, t, log)
+	r, err := opencode.run(ctx, t, log)
+	if err != nil && strings.Contains(err.Error(), "--pure") {
+		opencodeV2.Store(true)
+		log("OpenCode 2: retrying without --pure")
+		return opencode.run(ctx, t, log)
+	}
+	return r, err
 }
 
 // opencodeUserDir is where OpenCode keeps the user's config, or data.
@@ -79,16 +97,18 @@ func opencodeEnv() ([]string, error) {
 		}
 	}
 	env = append(env, "OPENCODE_CONFIG_DIR="+home, "OPENCODE_DISABLE_AUTOUPDATE=1")
-	// Its sessions go in the board's data folder, with the user's sign-in
-	// linked in. OpenCode 2 keeps sign-ins in its database instead: there it
-	// runs in the user's data folder.
-	if auth := filepath.Join(opencodeUserDir("XDG_DATA_HOME", filepath.Join(".local", "share")), "auth.json"); fileExists(auth) {
-		data := filepath.Join(home, "data")
-		if err := os.MkdirAll(filepath.Join(data, "opencode"), 0o700); err != nil {
-			return nil, err
+	// 1.x keeps its sign-in in auth.json: link it into the board's data
+	// folder. OpenCode 2 keeps sign-ins in its database, so redirecting
+	// XDG_DATA_HOME there would log it out — it runs in the user's folder.
+	if !opencodeV2.Load() {
+		if auth := filepath.Join(opencodeUserDir("XDG_DATA_HOME", filepath.Join(".local", "share")), "auth.json"); fileExists(auth) {
+			data := filepath.Join(home, "data")
+			if err := os.MkdirAll(filepath.Join(data, "opencode"), 0o700); err != nil {
+				return nil, err
+			}
+			share(auth, filepath.Join(data, "opencode"))
+			env = append(env, "XDG_DATA_HOME="+data)
 		}
-		share(auth, filepath.Join(data, "opencode"))
-		env = append(env, "XDG_DATA_HOME="+data)
 	}
 	return env, nil
 }

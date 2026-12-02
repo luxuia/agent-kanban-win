@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -850,7 +851,7 @@ func (b *board) publish(t *Task) {
 	go func() {
 		url, err := ws.publish(title, body)
 		if err == nil {
-			exec.Command("open", url).Run()
+			openURL(url)
 		}
 		b.update(func() {
 			t.pushing = false
@@ -1238,6 +1239,11 @@ func (b *board) remove(t *Task) {
 // are on it (~/.local/bin, Homebrew, npm). Run from a terminal, it has it.
 func useShellPath() {
 	if os.Getenv("TERM") != "" {
+		return
+	}
+	if runtime.GOOS == "windows" {
+		// A Windows GUI app already inherits the user's PATH from the
+		// registry (npm, scoop, etc.). There is no login shell to read.
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
