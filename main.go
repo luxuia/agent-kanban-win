@@ -203,6 +203,8 @@ type board struct {
 	sessions        []*Session        // from the watcher, replaced on each scan
 	selectedSession string            // its key
 	filter          string            // the agent the board shows; "" for all
+	showIdleAgents  bool              // show CLIs that have spent no tokens yet
+	win             *mygo.Window      // the main window, for Windows title-bar buttons
 	composing       bool              // the new-task composer is open
 	quickAdding     bool              // the To Do column's quick add is open
 	quick           string            // its text
@@ -1302,16 +1304,24 @@ func main() {
 			b.outsideURL = br.openOutside(b.OutsideToken)
 		}
 	}
+	// The UI has its own translations; declare them so MyGo resolves the
+	// system language into App.Locale() instead of always reporting "en".
+	mygo.App.SetLanguages("en", "zh-Hans")
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title: "Agent Kanban", Width: 1440, Height: 880, MinWidth: 1000, MinHeight: 560,
 			// No title bar: the traffic lights over a sidebar of
 			// the desktop's material (macOS; elsewhere the view paints it).
-			TitleBarStyle:  mygo.TitleBarHiddenInset,
-			TitleBarHeight: titleBarHeight,
-			Vibrancy:       mygo.VibrancySidebar,
-			Content:        ui.View(b.view),
+			TitleBarStyle: mygo.TitleBarHiddenInset,
+			// On Windows the native buttons sit at the top right, where they
+			// overlap the task panel's own Close. Draw them at the top left
+			// instead, as on macOS.
+			HideWindowButtons: runtime.GOOS == "windows",
+			TitleBarHeight:    titleBarHeight,
+			Vibrancy:          mygo.VibrancySidebar,
+			Content:           ui.View(b.view),
 		})
+		b.win = win
 		b.update = win.Update
 		b.focused, b.badge, b.copyText = win.IsFocused, mygo.App.SetBadgeCount, mygo.Clipboard.WriteText
 		b.notify = func(n notice) {

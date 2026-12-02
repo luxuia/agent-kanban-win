@@ -8,6 +8,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -94,7 +95,7 @@ func (p palette) status(s Status) ui.Color {
 	return p.sky
 }
 
-var statusHint = map[Status]string{Todo: "not started", Running: "working", Review: "needs you", Done: "finished", Failed: "stopped on an error"}
+var statusHint = map[Status]string{Todo: T("not started"), Running: T("working"), Review: T("needs you"), Done: T("finished"), Failed: T("stopped on an error")}
 
 // Icons from Lucide (ISC), drawn in the text's color.
 func lucide(paths string) *ui.SVG {
@@ -168,20 +169,44 @@ func pane(e ui.Element, p palette) ui.Element {
 
 func (b *board) sidebarView(c *ui.Context, p palette) {
 	ui.Column(c).Width(sidebarWidth).Shrink(0).Padding(0, 12, 14, 12).Gap(4).Children(func() {
-		ui.Box(c).Height(titleBarHeight - 8).DragWindow() // under the traffic lights
+		if runtime.GOOS == "windows" { // native buttons are hidden: draw them at the left, as macOS does
+			ui.Row(c).Height(titleBarHeight-8).Gap(7).AlignItems(ui.Center).Padding(0, 2, 0, 0).Children(func() {
+				b.windowButton(c, "win-close", "#ff5f57", T("Close"), func() { b.win.Close() })
+				b.windowButton(c, "win-minimize", "#febc2e", T("Minimize"), func() { b.win.Minimize() })
+				b.windowButton(c, "win-maximize", "#28c840", T("Maximize"), func() { b.win.ToggleMaximize() })
+				ui.Box(c).Grow(1).DragWindow()
+			})
+		} else {
+			ui.Box(c).Height(titleBarHeight - 8).DragWindow() // under the traffic lights
+		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 4, 10, 4).Children(func() {
 			ui.Box(c).Size(24, 24).Radius(7).Background(p.lime).Center().Children(func() {
 				ui.Icon(c, iconKanban).Size(14, 14).TextColor(ui.Hex("#13160f"))
 			})
-			ui.Text(c, "Agent Kanban").FontSize(14).Bold()
+			ui.Text(c, T("Agent Kanban")).FontSize(14).Bold()
 		})
-		if button(c, p, "new-task", "New task", iconPlus, primary).FillWidth().Clicked() {
+		if button(c, p, "new-task", T("New task"), iconPlus, primary).FillWidth().Clicked() {
 			b.composing = !b.composing
 		}
 		b.waitingRow(c, p)
-		ui.Text(c, "AGENTS").FontSize(10.5).Bold().LetterSpacing(0.8).TextColor(p.muted).Padding(18, 6, 6, 6)
-		b.agentRow(c, p, "", "All agents")
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(18, 6, 6, 6).Children(func() {
+			ui.Text(c, T("AGENTS")).FontSize(10.5).Bold().LetterSpacing(0.8).TextColor(p.muted)
+			label := T("Show all")
+			if b.showIdleAgents {
+				label = T("Hide idle")
+			}
+			if button(c, p, "show-idle", label, iconEye, ghost).Tooltip(T("Show CLIs with 0 tokens")).Height(22).Padding(0, 6).Clicked() {
+				b.showIdleAgents = !b.showIdleAgents
+			}
+		})
+		b.agentRow(c, p, "", T("All agents"))
 		for _, name := range []string{"claude", "codex", "antigravity", "copilot", "grok", "pi", "opencode", "kimi"} {
+			if !b.showIdleAgents {
+				_, total, _ := b.agentStats(name)
+				if total == 0 {
+					continue
+				}
+			}
 			b.agentRow(c, p, name, name)
 		}
 		b.schedulesView(c, p)
@@ -190,9 +215,9 @@ func (b *board) sidebarView(c *ui.Context, p palette) {
 		b.limitRow(c, p)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(6).Children(func() {
 			statusDot(c, p.brand, true)
-			ui.Text(c, "Watching Claude Code, Codex, Antigravity & Grok").FontSize(11).TextColor(p.muted).Wrap().Shrink(1).MinWidth(0)
+			ui.Text(c, T("Watching Claude Code, Codex, Antigravity & Grok")).FontSize(11).TextColor(p.muted).Wrap().Shrink(1).MinWidth(0)
 		})
-		ui.Text(c, "Outside sessions idle 2 h move to Done.").FontSize(11).TextColor(p.muted).Wrap().Padding(0, 6)
+		ui.Text(c, T("Outside sessions idle 2 h move to Done.")).FontSize(11).TextColor(p.muted).Wrap().Padding(0, 6)
 	})
 }
 
@@ -202,7 +227,7 @@ func (b *board) schedulesView(c *ui.Context, p palette) {
 	if len(b.Schedules) == 0 {
 		return
 	}
-	ui.Text(c, "SCHEDULES").FontSize(10.5).Bold().LetterSpacing(0.8).TextColor(p.muted).Padding(18, 6, 6, 6)
+	ui.Text(c, T("SCHEDULES")).FontSize(10.5).Bold().LetterSpacing(0.8).TextColor(p.muted).Padding(18, 6, 6, 6)
 	for _, s := range b.Schedules {
 		row := ui.Row(c.Key(fmt.Sprint("schedule-", s.ID))).FillWidth().Padding(6, 6, 6, 8).Radius(controlRadius).Gap(6).AlignItems(ui.Center).Label(s.Title).Tooltip(s.Prompt)
 		hover := row.Hovered()
@@ -214,14 +239,14 @@ func (b *board) schedulesView(c *ui.Context, p palette) {
 			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
 				ui.Text(c, s.Title).FontSize(12.5).FontWeight(500).MaxLines(1)
 				ui.Text(c, s.rule()).FontSize(11).TextColor(p.muted).MaxLines(1)
-				ui.Text(c, "Next "+s.Next.Format("Mon Jan 2, 15:04")).FontSize(11).TextColor(p.muted).MaxLines(1)
+				ui.Text(c, T("Next ")+s.Next.Format("Mon Jan 2, 15:04")).FontSize(11).TextColor(p.muted).MaxLines(1)
 			})
 			if hover {
-				if button(c, p, "run-now", "", iconPlay, ghost).Label("Run now").Tooltip("Run now").Clicked() {
+				if button(c, p, "run-now", "", iconPlay, ghost).Label(T("Run now")).Tooltip(T("Run now")).Clicked() {
 					b.fire(s)
 					b.save()
 				}
-				if button(c, p, "unschedule", "", iconTrash, ghost).Label("Delete schedule").Tooltip("Delete the schedule; its tasks stay").Clicked() {
+				if button(c, p, "unschedule", "", iconTrash, ghost).Label(T("Delete schedule")).Tooltip(T("Delete the schedule; its tasks stay")).Clicked() {
 					b.unschedule(s)
 				}
 			}
@@ -236,7 +261,7 @@ func (b *board) waitingRow(c *ui.Context, p palette) {
 	if n == 0 {
 		return
 	}
-	row := ui.ButtonBase(c.Key("waiting")).Label("Next waiting for you").FillWidth().Padding(7, 8).Radius(controlRadius).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	row := ui.ButtonBase(c.Key("waiting")).Label(T("Next waiting for you")).FillWidth().Padding(7, 8).Radius(controlRadius).Gap(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 	if row.Hovered() {
 		row.Background(p.ink.Alpha(0.05))
 	}
@@ -245,8 +270,8 @@ func (b *board) waitingRow(c *ui.Context, p palette) {
 	}
 	row.Children(func() {
 		ui.Box(c).Size(8, 8).Radius(4).Background(p.amber).Margin(0, 2)
-		ui.Text(c, fmt.Sprintf("%d waiting for you", n)).FontSize(13).FontWeight(500).Grow(1)
-		ui.Text(c, "⌘J").FontSize(11).Font("monospace").TextColor(p.muted)
+		ui.Text(c, fmt.Sprintf(T("%d waiting for you"), n)).FontSize(13).FontWeight(500).Grow(1)
+		ui.Text(c, T("⌘J")).FontSize(11).Font("monospace").TextColor(p.muted)
 	})
 }
 
@@ -262,12 +287,12 @@ func (b *board) terminalRow(c *ui.Context, p palette) {
 	if b.outsideURL == "" {
 		return
 	}
-	label := "Copy the command"
+	label := T("Copy the command")
 	if time.Since(b.copied) < 3*time.Second {
-		label = "Copied: paste it in a terminal"
+		label = T("Copied: paste it in a terminal")
 	}
-	row := ui.ButtonBase(c.Key("terminal")).Label("Use the board from your terminal").FillWidth().Padding(7, 8).Radius(controlRadius).Column().Gap(2).AlignItems(ui.Stretch).Cursor(ui.CursorPointer).
-		Tooltip("Adds the board to Claude Code as an MCP server: in your terminal, it can file tasks here, wait for them and message them")
+	row := ui.ButtonBase(c.Key("terminal")).Label(T("Use the board from your terminal")).FillWidth().Padding(7, 8).Radius(controlRadius).Column().Gap(2).AlignItems(ui.Stretch).Cursor(ui.CursorPointer).
+		Tooltip(T("Adds the board to Claude Code as an MCP server: in your terminal, it can file tasks here, wait for them and message them"))
 	if row.Hovered() {
 		row.Background(p.ink.Alpha(0.05))
 	}
@@ -276,7 +301,7 @@ func (b *board) terminalRow(c *ui.Context, p palette) {
 		b.copied = time.Now()
 	}
 	row.Children(func() {
-		ui.Text(c, "Use from your terminal").FontSize(12.5).FontWeight(500)
+		ui.Text(c, T("Use from your terminal")).FontSize(12.5).FontWeight(500)
 		ui.Text(c, label).FontSize(11).TextColor(p.muted)
 	})
 }
@@ -285,9 +310,9 @@ func (b *board) terminalRow(c *ui.Context, p palette) {
 func (b *board) limitRow(c *ui.Context, p palette) {
 	n := float64(b.maxRunning())
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(6).Children(func() {
-		ui.Text(c, "Agents at once").FontSize(12).TextColor(p.muted).Grow(1)
+		ui.Text(c, T("Agents at once")).FontSize(12).TextColor(p.muted).Grow(1)
 		ui.Textf(c, "%.0f", n).FontSize(13).FontWeight(600).FontFeatures("tnum")
-		if ui.Stepper(c.Key("max-running"), &n, 1, 10, 1).Label("Agents at once").Changed() {
+		if ui.Stepper(c.Key("max-running"), &n, 1, 10, 1).Label(T("Agents at once")).Changed() {
 			b.setMaxRunning(int(n))
 		}
 	})
@@ -296,26 +321,7 @@ func (b *board) limitRow(c *ui.Context, p palette) {
 // agentRow filters the board to one agent and shows what it spent: the
 // board's runs, and the sessions watched in the last 24 hours.
 func (b *board) agentRow(c *ui.Context, p palette, name, label string) {
-	var u Usage
-	n, total := 0, 0
-	for _, t := range b.Tasks {
-		if name == "" || t.Agent == name {
-			n++
-			u.add(t.Usage)
-		}
-		for agent, o := range t.Others { // reviews count for the reviewer
-			if name == "" || agent == name {
-				u.add(o)
-			}
-		}
-	}
-	total = u.Input + u.CacheRead + u.CacheWrite + u.Output
-	for _, s := range b.sessions {
-		if name == "" || s.Agent == name {
-			n++
-			total += s.Tokens
-		}
-	}
+	n, total, u := b.agentStats(name)
 	row := ui.ButtonBase(c.Key("agent-"+label)).Label(label).FillWidth().Padding(7, 8).Radius(controlRadius).Column().Gap(2).AlignItems(ui.Stretch).Justify(ui.Start)
 	switch {
 	case b.filter == name:
@@ -341,6 +347,30 @@ func (b *board) agentRow(c *ui.Context, p palette, name, label string) {
 			quotaView(c, p, q)
 		}
 	})
+}
+
+// agentStats counts an agent's tasks and watched sessions and the tokens
+// they spent, from the board's runs and the last 24 hours of sessions.
+func (b *board) agentStats(name string) (n, total int, u Usage) {
+	for _, t := range b.Tasks {
+		if name == "" || t.Agent == name {
+			n++
+			u.add(t.Usage)
+		}
+		for agent, o := range t.Others { // reviews count for the reviewer
+			if name == "" || agent == name {
+				u.add(o)
+			}
+		}
+	}
+	total = u.Input + u.CacheRead + u.CacheWrite + u.Output
+	for _, s := range b.sessions {
+		if name == "" || s.Agent == name {
+			n++
+			total += s.Tokens
+		}
+	}
+	return n, total, u
 }
 
 // quotaView shows an agent's plan windows: how much is used, and when each
@@ -376,7 +406,7 @@ func quotaView(c *ui.Context, p palette, q *Quota) {
 			})
 		}
 		if age := time.Since(q.At); age > time.Hour {
-			ui.Text(c, "as of "+ago(q.At)+" ago").FontSize(10).TextColor(p.muted)
+			ui.Text(c, T("as of ")+ago(q.At)+" ago").FontSize(10).TextColor(p.muted)
 		}
 	})
 }
@@ -408,17 +438,17 @@ func (b *board) boardPane(c *ui.Context, p palette) {
 				waiting++
 			}
 		}
-		title := "All agents"
+		title := T("All agents")
 		if b.filter != "" {
 			title = b.filter
 		}
 		ui.Row(c).Height(titleBarHeight).Shrink(0).Padding(0, 16).Gap(10).AlignItems(ui.Center).DragWindow().Children(func() {
 			ui.Text(c, title).FontSize(15).Bold()
-			summary := fmt.Sprintf("%d running", running)
+			summary := fmt.Sprintf(T("%d running"), running)
 			if queued > 0 {
-				summary += fmt.Sprintf(" · %d queued", queued)
+				summary += fmt.Sprintf(T(" · %d queued"), queued)
 			}
-			ui.Text(c, summary+fmt.Sprintf(" · %d need you", waiting)).FontSize(12).TextColor(p.muted)
+			ui.Text(c, summary+fmt.Sprintf(T(" · %d need you"), waiting)).FontSize(12).TextColor(p.muted)
 		})
 		if b.composing {
 			b.composerView(c, p)
@@ -452,51 +482,51 @@ func (b *board) boardPane(c *ui.Context, p palette) {
 
 func (b *board) composerView(c *ui.Context, p palette) {
 	ui.Column(c.Key("composer")).Margin(0, 12, 8, 12).Padding(12).Gap(10).Radius(10).Background(p.column).Children(func() {
-		ui.TextArea(c.Key("prompt"), &b.prompt).Placeholder("Describe the task. The agent works in the folder below.").Label("Prompt").Height(72).Radius(controlRadius).Background(p.pane)
+		ui.TextArea(c.Key("prompt"), &b.prompt).Placeholder(T("Describe the task. The agent works in the folder below.")).Label(T("Prompt")).Height(72).Radius(controlRadius).Background(p.pane)
 		// Rows wrap: the composer is narrow while a task is open.
 		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-			ui.Select(c.Key("agent"), &b.agent, agentChoices).Label("Agent").Width(130)
-			ui.TextInput(c.Key("model"), &b.model).Placeholder("Model (default)").Label("Model").Width(140)
+			ui.Select(c.Key("agent"), &b.agent, agentChoices).Label(T("Agent")).Width(130)
+			ui.TextInput(c.Key("model"), &b.model).Placeholder(T("Model (default)")).Label(T("Model")).Width(140)
 			ui.Row(c).Grow(1).MinWidth(220).Gap(6).AlignItems(ui.Center).Children(func() {
-				if button(c, p, "choose-dir", "", iconFolder, ghost).Label("Choose folder").Tooltip("Choose folder").Clicked() {
+				if button(c, p, "choose-dir", "", iconFolder, ghost).Label(T("Choose folder")).Tooltip(T("Choose folder")).Clicked() {
 					b.chooseFolder(b.dir, func(dir string) { b.dir = dir })
 				}
-				ui.TextInput(c.Key("dir"), &b.dir).Placeholder("Working directory").Label("Working directory").Grow(1).Font("monospace").FontSize(12)
+				ui.TextInput(c.Key("dir"), &b.dir).Placeholder(T("Working directory")).Label(T("Working directory")).Grow(1).Font("monospace").FontSize(12)
 			})
-			ui.TextInput(c.Key("title"), &b.title).Placeholder("Title (optional)").Label("Title").Width(160)
+			ui.TextInput(c.Key("title"), &b.title).Placeholder(T("Title (optional)")).Label(T("Title")).Width(160)
 		})
 		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-			ui.Select(c.Key("repeat"), &b.repeat, repeatChoices).Label("Repeat").Width(130).Tooltip("Run it on a timetable: each run is a new task")
+			ui.Select(c.Key("repeat"), &b.repeat, repeatChoices).Label(T("Repeat")).Width(130).Tooltip(T("Run it on a timetable: each run is a new task"))
 			if b.repeat != once {
-				ui.TextInput(c.Key("at"), &b.at).Placeholder("09:00").Label("At").Width(70).Font("monospace").FontSize(12).Tooltip("The time it runs, 24-hour; every hour runs at its minute")
+				ui.TextInput(c.Key("at"), &b.at).Placeholder(T("09:00")).Label(T("At")).Width(70).Font("monospace").FontSize(12).Tooltip(T("The time it runs, 24-hour; every hour runs at its minute"))
 			}
-			ui.Checkbox(c.Key("plan-first"), &b.PlanFirst, "Plan first").Tooltip("The agent writes a plan, without changing files, and waits for you to confirm it")
-			ui.Checkbox(c.Key("lead"), &b.lead, "Lead").Tooltip("The agent leads: it splits the work into subtasks for other agents, waits for them and merges their branches")
+			ui.Checkbox(c.Key("plan-first"), &b.PlanFirst, T("Plan first")).Tooltip(T("The agent writes a plan, without changing files, and waits for you to confirm it"))
+			ui.Checkbox(c.Key("lead"), &b.lead, T("Lead")).Tooltip(T("The agent leads: it splits the work into subtasks for other agents, waits for them and merges their branches"))
 			ui.Box(c).Grow(1)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if button(c, p, "cancel", "Cancel", nil, ghost).Clicked() {
+				if button(c, p, "cancel", T("Cancel"), nil, ghost).Clicked() {
 					b.composing = false
 				}
 				empty := strings.TrimSpace(b.prompt) == ""
 				if b.repeat != once {
 					_, _, ok := parseAt(b.at)
-					if buttonIf(c, p, "schedule", "Schedule", iconRepeat, primary, empty || !ok).Clicked() {
+					if buttonIf(c, p, "schedule", T("Schedule"), iconRepeat, primary, empty || !ok).Clicked() {
 						b.schedule(time.Now())
 						b.composing = false
 					}
 					return
 				}
-				if buttonIf(c, p, "add", "Add", nil, secondary, empty).Clicked() {
+				if buttonIf(c, p, "add", T("Add"), nil, secondary, empty).Clicked() {
 					b.add(false)
 					b.composing = false
 				}
-				if buttonIf(c, p, "add-run", "Add & Run", iconPlay, primary, empty).Clicked() {
+				if buttonIf(c, p, "add-run", T("Add & Run"), iconPlay, primary, empty).Clicked() {
 					b.add(true)
 					b.composing = false
 				}
 			})
 		})
-		ui.Text(c, "Runs headless with permissions bypassed: pick a folder you trust it with.").FontSize(11).TextColor(p.muted).Wrap()
+		ui.Text(c, T("Runs headless with permissions bypassed: pick a folder you trust it with.")).FontSize(11).TextColor(p.muted).Wrap()
 	})
 }
 
@@ -559,7 +589,7 @@ func (b *board) columnView(c *ui.Context, p palette, s Status, tasks []*Task, se
 				b.sessionCardView(c, p, sess)
 			}
 			if len(tasks)+len(sessions) == 0 && !(s == Todo && b.quickAdding) {
-				empty := "Nothing here"
+				empty := T("Nothing here")
 				if s == Todo {
 					empty = "Double-click to add a task"
 				}
@@ -573,13 +603,13 @@ func (b *board) columnView(c *ui.Context, p palette, s Status, tasks []*Task, se
 // which has free agents pick its tasks up.
 func (b *board) todoControls(c *ui.Context, p palette) {
 	ui.Box(c).Grow(1)
-	if button(c, p, "quick-add", "", iconPlus, ghost).Label("Add a task").Tooltip("Add a task (or double-click the column)").Clicked() {
+	if button(c, p, "quick-add", "", iconPlus, ghost).Label(T("Add a task")).Tooltip(T("Add a task (or double-click the column)")).Clicked() {
 		b.quickAdding = true
 	}
 	on := b.AutoPickup
-	ui.Row(c).Gap(5).AlignItems(ui.Center).Tooltip("Auto: free agents pick tasks up, first come first; one each. Tasks agents file plan first.").Children(func() {
-		ui.Text(c, "Auto").FontSize(11).TextColor(p.muted)
-		if ui.Switch(c.Key("auto"), &on).Label("Auto pickup").Changed() {
+	ui.Row(c).Gap(5).AlignItems(ui.Center).Tooltip(T("Auto: free agents pick tasks up, first come first; one each. Tasks agents file plan first.")).Children(func() {
+		ui.Text(c, T("Auto")).FontSize(11).TextColor(p.muted)
+		if ui.Switch(c.Key("auto"), &on).Label(T("Auto pickup")).Changed() {
 			b.setAutoPickup(on)
 		}
 	})
@@ -591,7 +621,7 @@ func (b *board) quickAddView(c *ui.Context, p palette) {
 		b.quickAgent = anyAgent
 	}
 	ui.Column(c.Key("quick-add")).Gap(8).Padding(10).Radius(10).Background(p.card).InsetShadow(0, 0, 0, 1, p.brand.Alpha(0.6)).Children(func() {
-		ui.TextArea(c.Key("quick-text"), &b.quick).Lines(2, 6).AutoFocus().Placeholder("What should an agent do?").Label("New task").
+		ui.TextArea(c.Key("quick-text"), &b.quick).Lines(2, 6).AutoFocus().Placeholder(T("What should an agent do?")).Label(T("New task")).
 			OnTextKey(func(k ui.TextKey) bool {
 				switch {
 				case k.Key == ui.KeyEnter && k.Mods == 0:
@@ -606,16 +636,16 @@ func (b *board) quickAddView(c *ui.Context, p palette) {
 				return false
 			})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Select(c.Key("quick-agent"), &b.quickAgent, agentChoices).Label("Agent").Width(120).Shrink(1).MinWidth(70)
+			ui.Select(c.Key("quick-agent"), &b.quickAgent, agentChoices).Label(T("Agent")).Width(120).Shrink(1).MinWidth(70)
 			ui.Box(c).Grow(1)
-			if buttonIf(c, p, "quick-add-go", "Add", nil, primary, strings.TrimSpace(b.quick) == "").Clicked() {
+			if buttonIf(c, p, "quick-add-go", T("Add"), nil, primary, strings.TrimSpace(b.quick) == "").Clicked() {
 				b.quickAdd(b.quick, b.quickAgent)
 				b.quick, b.quickAdding = "", false
 			}
 		})
 		// The folder it works in: the last one chosen, a click to choose another.
 		ui.Row(c).Children(func() {
-			if button(c, p, "quick-dir", filepath.Base(expandHome(b.dir)), iconFolder, ghost).Label("Folder").Tooltip(b.dir + ": click to choose another folder").Shrink(1).MinWidth(0).Clicked() {
+			if button(c, p, "quick-dir", filepath.Base(expandHome(b.dir)), iconFolder, ghost).Label(T("Folder")).Tooltip(b.dir + ": click to choose another folder").Shrink(1).MinWidth(0).Clicked() {
 				b.chooseFolder(b.dir, func(dir string) { b.dir = dir })
 			}
 		})
@@ -670,32 +700,32 @@ func (b *board) cardView(c *ui.Context, p palette, task *Task) {
 			ui.Box(c).Grow(1)
 			switch {
 			case task.Question != nil && !started(task):
-				pill(c, "Question", p.amber)
+				pill(c, T("Question"), p.amber)
 			case task.Status == Queued:
-				pill(c, "Queued", p.muted)
+				pill(c, T("Queued"), p.muted)
 			case task.picked && started(task):
-				pill(c, "Auto", p.sky)
+				pill(c, T("Auto"), p.sky)
 			case task.rev != nil:
-				pill(c, "AI review", p.sky)
+				pill(c, T("AI review"), p.sky)
 			case task.Status == Confirm:
-				pill(c, "Plan", p.amber)
+				pill(c, T("Plan"), p.amber)
 			case task.Lead:
-				pill(c, "Lead", p.brand)
+				pill(c, T("Lead"), p.brand)
 			case task.Sub:
-				pill(c, fmt.Sprintf("Sub of #%d", task.From), p.muted)
+				pill(c, fmt.Sprintf(T("Sub of #%d"), task.From), p.muted)
 			case task.ReadOnly:
-				pill(c, "Read-only", p.muted)
+				pill(c, T("Read-only"), p.muted)
 			case task.Schedule != 0:
-				pill(c, "Scheduled", p.muted)
+				pill(c, T("Scheduled"), p.muted)
 			}
 			if task.Unread {
-				ui.Box(c).Size(7, 7).Radius(4).Background(p.amber).Tooltip("Waiting for you: ⌘J opens the next")
+				ui.Box(c).Size(7, 7).Radius(4).Background(p.amber).Tooltip(T("Waiting for you: ⌘J opens the next"))
 			}
 			ui.Text(c, fmt.Sprintf("#%d", task.ID)).FontSize(11).Font("monospace").TextColor(p.muted)
 		})
 		ui.Text(c, task.Title).FontSize(13).FontWeight(600).Wrap().MaxLines(2)
 		if task.Note != "" && started(task) {
-			ui.Text(c, "◆ "+task.Note).FontSize(11.5).TextColor(p.brand).MaxLines(2).Wrap()
+			ui.Text(c, T("◆ ")+task.Note).FontSize(11.5).TextColor(p.brand).MaxLines(2).Wrap()
 		}
 		meta := filepath.Base(task.Dir)
 		if u := task.spent(); u.total() > 0 {
@@ -728,7 +758,7 @@ func (b *board) sessionCardView(c *ui.Context, p palette, s *Session) {
 			ui.Text(c, ago(s.Updated)).FontSize(11).TextColor(p.muted).MaxLines(1).FontFeatures("tnum")
 		})
 		ui.Text(c, s.Title).FontSize(13).FontWeight(600).Wrap().MaxLines(2)
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Tooltip("Started outside the board: watched read-only").Children(func() {
+		ui.Row(c).Gap(5).AlignItems(ui.Center).Tooltip(T("Started outside the board: watched read-only")).Children(func() {
 			ui.Icon(c, iconEye).Size(11, 11).TextColor(p.muted)
 			meta := filepath.Base(s.Dir)
 			if s.Tokens > 0 { // Antigravity records none
@@ -756,7 +786,7 @@ func detailHeader(c *ui.Context, p palette, agent, model string, s Status, label
 		}
 		ui.Box(c).Grow(1)
 		pill(c, label, p.status(s))
-		if button(c, p, "close", "", iconX, ghost).Label("Close").Clicked() {
+		if button(c, p, "close", "", iconX, ghost).Label(T("Close")).Clicked() {
 			closeIt()
 		}
 	})
@@ -783,10 +813,10 @@ func pathLine(c *ui.Context, p palette, dir string) {
 // logView shows what the agent did: prompts in the accent, tool calls
 // muted, errors red, its words in ink.
 func logView(c *ui.Context, p palette, key string, lines []string) {
-	ui.Text(c, "ACTIVITY").FontSize(10).Bold().LetterSpacing(0.6).TextColor(p.muted)
+	ui.Text(c, T("ACTIVITY")).FontSize(10).Bold().LetterSpacing(0.6).TextColor(p.muted)
 	ui.Scroll(c.Key(key)).Grow(1).Gap(6).Padding(12).Radius(10).Background(p.column).Children(func() {
 		if len(lines) == 0 {
-			ui.Text(c, "No activity yet").FontSize(12).TextColor(p.muted)
+			ui.Text(c, T("No activity yet")).FontSize(12).TextColor(p.muted)
 		}
 		for i, line := range lines {
 			color := p.ink
@@ -808,7 +838,7 @@ func logView(c *ui.Context, p palette, key string, lines []string) {
 func replyView(c *ui.Context, p palette, b *board, task *Task) {
 	ui.Row(c).Gap(8).AlignItems(ui.End).Children(func() {
 		ui.TextArea(c.Key("reply"), &task.draft).Lines(1, 6).Grow(1).Radius(controlRadius).Background(p.column).
-			Placeholder(replyHint(task)).Label("Reply").
+			Placeholder(replyHint(task)).Label(T("Reply")).
 			OnTextKey(func(k ui.TextKey) bool {
 				if k.Key != ui.KeyEnter || k.Mods != 0 {
 					return false // Shift+Enter breaks the line
@@ -817,7 +847,7 @@ func replyView(c *ui.Context, p palette, b *board, task *Task) {
 				k.SetText("")
 				return true
 			})
-		if buttonIf(c, p, "send", "Send", iconArrow, primary, strings.TrimSpace(task.draft) == "").Clicked() {
+		if buttonIf(c, p, "send", T("Send"), iconArrow, primary, strings.TrimSpace(task.draft) == "").Clicked() {
 			b.reply(task, task.draft)
 		}
 	})
@@ -828,17 +858,17 @@ func (b *board) detailView(c *ui.Context, p palette, task *Task) {
 		label := string(task.Status)
 		switch {
 		case task.Question != nil && !started(task):
-			label = "Question"
+			label = T("Question")
 		case task.Status == Confirm:
-			label = "Plan ready"
+			label = T("Plan ready")
 		case task.Status == Running && task.rev != nil && strings.HasPrefix(task.Doing, "review"):
-			label = fmt.Sprintf("Reviewing · %d/%d", task.rev.round, task.rev.rounds)
+			label = fmt.Sprintf(T("Reviewing · %d/%d"), task.rev.round, task.rev.rounds)
 		case task.Status == Running && task.Doing == "revision":
-			label = "Revising"
+			label = T("Revising")
 		case task.Status == Running && task.Doing == "plan":
-			label = "Planning"
+			label = T("Planning")
 		case task.Status == Queued:
-			label = fmt.Sprintf("Queued · %d of %d", slices.Index(b.queue, task)+1, len(b.queue))
+			label = fmt.Sprintf(T("Queued · %d of %d"), slices.Index(b.queue, task)+1, len(b.queue))
 		}
 		detailHeader(c, p, task.Agent, task.Model, task.Status, label, func() { b.selected = nil })
 		ui.Text(c, task.Title).FontSize(17).Bold().Wrap()
@@ -850,7 +880,7 @@ func (b *board) detailView(c *ui.Context, p palette, task *Task) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			pathLine(c, p, task.Dir)
 			if task.Runs == 0 && !started(task) {
-				if button(c, p, "change-dir", "Change folder", nil, ghost).Tooltip("Choose the folder the agent works in").Clicked() {
+				if button(c, p, "change-dir", T("Change folder"), nil, ghost).Tooltip(T("Choose the folder the agent works in")).Clicked() {
 					b.chooseFolder(task.Dir, func(dir string) { b.setDir(task, dir) })
 				}
 				return
@@ -878,12 +908,12 @@ func (b *board) detailView(c *ui.Context, p palette, task *Task) {
 					return
 				}
 				ui.Box(c).Grow(1)
-				label, tip := "Open PR", "Push "+ws.Branch+" and open a pull request into "+ws.Base
+				label, tip := T("Open PR"), "Push "+ws.Branch+" and open a pull request into "+ws.Base
 				if task.PR != "" {
-					label, tip = "Update PR", "Push "+ws.Branch+" to "+task.PR
+					label, tip = T("Update PR"), "Push "+ws.Branch+" to "+task.PR
 				}
 				if task.pushing {
-					label = "Pushing…"
+					label = T("Pushing…")
 				}
 				if buttonIf(c, p, "publish", label, iconPR, ghost, task.pushing).Tooltip(tip).Clicked() {
 					b.publish(task)
@@ -892,13 +922,13 @@ func (b *board) detailView(c *ui.Context, p palette, task *Task) {
 		}
 		u := task.spent()
 		ui.Row(c).Gap(6).Children(func() {
-			stat(c, p, "IN", tokens(u.Input+u.CacheRead+u.CacheWrite))
-			stat(c, p, "OUT", tokens(u.Output))
-			stat(c, p, "TIME", task.Duration.Round(time.Second).String())
+			stat(c, p, T("IN"), tokens(u.Input+u.CacheRead+u.CacheWrite))
+			stat(c, p, T("OUT"), tokens(u.Output))
+			stat(c, p, T("TIME"), task.Duration.Round(time.Second).String())
 			if u.CostUSD > 0 {
-				stat(c, p, "COST", fmt.Sprintf("$%.2f", u.CostUSD))
+				stat(c, p, T("COST"), fmt.Sprintf("$%.2f", u.CostUSD))
 			} else {
-				stat(c, p, "TURNS", fmt.Sprint(task.Runs))
+				stat(c, p, T("TURNS"), fmt.Sprint(task.Runs))
 			}
 		})
 		if task.Err != "" {
@@ -907,42 +937,42 @@ func (b *board) detailView(c *ui.Context, p palette, task *Task) {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			switch task.Status {
 			case Running:
-				if button(c, p, "stop", "Stop", iconStop, secondary).Clicked() {
+				if button(c, p, "stop", T("Stop"), iconStop, secondary).Clicked() {
 					b.stop(task)
 				}
 				return
 			case Queued:
-				if button(c, p, "unqueue", "Cancel", iconX, secondary).Tooltip("Take it off the queue").Clicked() {
+				if button(c, p, "unqueue", T("Cancel"), iconX, secondary).Tooltip(T("Take it off the queue")).Clicked() {
 					b.stop(task)
 				}
 				return
 			}
 			if task.Status == Confirm && len(task.Plans) > 0 {
-				if button(c, p, "confirm", "Confirm plan", iconPlay, primary).Tooltip("Build it: the agent implements the plan in the same conversation").Clicked() {
+				if button(c, p, "confirm", T("Confirm plan"), iconPlay, primary).Tooltip(T("Build it: the agent implements the plan in the same conversation")).Clicked() {
 					b.confirm(task)
 				}
 			}
 			if task.Runs == 0 {
-				if button(c, p, "run", "Run", iconPlay, primary).Clicked() {
+				if button(c, p, "run", T("Run"), iconPlay, primary).Clicked() {
 					b.start(task)
 				}
-			} else if button(c, p, "start-over", "Start over", iconPlay, secondary).Tooltip("Run the task again in a new conversation, on a new branch").Clicked() {
+			} else if button(c, p, "start-over", T("Start over"), iconPlay, secondary).Tooltip(T("Run the task again in a new conversation, on a new branch")).Clicked() {
 				b.start(task)
 			}
 			if ws := task.WS; ws != nil && ws.Base != "" && !task.Merged && task.Changes.Files > 0 && (task.Status == Review || task.Status == Done) {
-				label := "Merge into " + ws.Base
+				label := T("Merge into ") + ws.Base
 				if task.merging {
-					label = "Merging…"
+					label = T("Merging…")
 				}
 				if buttonIf(c, p, "merge", label, iconMerge, primary, task.merging).Tooltip("Merge " + ws.Branch + " into " + ws.Base + " in " + ws.Repo).Clicked() {
 					b.merge(task)
 				}
 			}
 			ui.Box(c).Grow(1)
-			if b.canUndo(task) && button(c, p, "undo", "Undo turn", nil, ghost).Tooltip("Put the code back as it was before the last turn, and take that turn out of the agent's conversation").Clicked() {
+			if b.canUndo(task) && button(c, p, "undo", T("Undo turn"), nil, ghost).Tooltip(T("Put the code back as it was before the last turn, and take that turn out of the agent's conversation")).Clicked() {
 				b.undo(task)
 			}
-			if button(c, p, "delete", "Delete", iconTrash, danger).Clicked() {
+			if button(c, p, "delete", T("Delete"), iconTrash, danger).Clicked() {
 				b.remove(task)
 			}
 		})
@@ -951,7 +981,7 @@ func (b *board) detailView(c *ui.Context, p palette, task *Task) {
 		current := b.currentTab(task)
 		if len(tabs) > 1 {
 			i := slices.Index(tabs, current)
-			if ui.Segmented(c.Key("detail-tab"), &i, labels...).Label("Detail view").Changed() {
+			if ui.Segmented(c.Key("detail-tab"), &i, labels...).Label(T("Detail view")).Changed() {
 				b.tab, current = tabs[i], tabs[i]
 			}
 		}
@@ -985,25 +1015,25 @@ func (b *board) sessionDetailView(c *ui.Context, p palette, s *Session) {
 		ui.Text(c, s.Title).FontSize(17).Bold().Wrap()
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconEye).Size(12, 12).TextColor(p.muted)
-			ui.Text(c, "Outside the board · read-only · last active "+ago(s.Updated)).FontSize(11.5).TextColor(p.muted)
+			ui.Text(c, T("Outside the board · read-only · last active ")+ago(s.Updated)).FontSize(11.5).TextColor(p.muted)
 		})
 		pathLine(c, p, s.Dir)
 		u := s.Usage
 		ui.Row(c).Gap(6).Children(func() {
 			if u != (Usage{}) {
-				stat(c, p, "IN", tokens(u.Input))
-				stat(c, p, "CACHE", tokens(u.CacheRead+u.CacheWrite))
-				stat(c, p, "OUT", tokens(u.Output))
+				stat(c, p, T("IN"), tokens(u.Input))
+				stat(c, p, T("CACHE"), tokens(u.CacheRead+u.CacheWrite))
+				stat(c, p, T("OUT"), tokens(u.Output))
 			} else {
-				stat(c, p, "TOKENS", tokens(s.Tokens))
+				stat(c, p, T("TOKENS"), tokens(s.Tokens))
 			}
 		})
 		if s.Agent == "claude" && !s.Working {
-			if button(c, p, "take-over", "Continue on the board", iconPlay, primary).Tooltip("Make it a task: replies resume this session, in its folder").Clicked() {
+			if button(c, p, "take-over", T("Continue on the board"), iconPlay, primary).Tooltip(T("Make it a task: replies resume this session, in its folder")).Clicked() {
 				b.takeOver(s)
 			}
 		}
-		ui.Text(c, "Drag it to Done to dismiss it until it goes on. Idle for 2 hours, it moves there by itself.").FontSize(11.5).TextColor(p.muted).Wrap()
+		ui.Text(c, T("Drag it to Done to dismiss it until it goes on. Idle for 2 hours, it moves there by itself.")).FontSize(11.5).TextColor(p.muted).Wrap()
 		logView(c, p, "session-log", s.Recent)
 	})
 }
@@ -1018,6 +1048,16 @@ const (
 	ghost
 	danger
 )
+
+// windowButton is a macOS-style traffic light drawn by the app on Windows,
+// where the native buttons were hidden. The click runs on the main thread.
+func (b *board) windowButton(c *ui.Context, key, color, label string, click func()) {
+	e := ui.ButtonBase(c.Key(key)).Label(label).Size(12, 12).Radius(6).
+		Background(ui.Hex(color)).Center().Tooltip(label)
+	if e.Clicked() && b.win != nil {
+		click()
+	}
+}
 
 // button is the one button of the board: a fixed radius, an optional icon,
 // and a press that gives.
@@ -1137,14 +1177,14 @@ func (b *board) detailWidth() float32 {
 // detailTabs lists a task's tabs: its activity, its plan once there is one,
 // its changes once it has a branch.
 func detailTabs(t *Task) (tabs, labels []string) {
-	tabs, labels = []string{"Activity"}, []string{"Activity"}
+	tabs, labels = []string{"Activity"}, []string{T("Activity")}
 	if n := len(t.Plans); n > 0 {
-		tabs, labels = append(tabs, "Plan"), append(labels, fmt.Sprintf("Plan · v%d", n))
+		tabs, labels = append(tabs, "Plan"), append(labels, fmt.Sprintf(T("Plan · v%d"), n))
 	}
 	if t.WS != nil {
-		label := "Changes"
+		label := T("Changes")
 		if n := t.Changes.Files; n > 0 {
-			label = fmt.Sprintf("Changes · %d", n)
+			label = fmt.Sprintf(T("Changes · %d"), n)
 		}
 		tabs, labels = append(tabs, "Changes"), append(labels, label)
 	}
@@ -1168,7 +1208,7 @@ func (b *board) currentTab(t *Task) string {
 func questionCard(c *ui.Context, p palette, b *board, t *Task) {
 	q := t.Question
 	ui.Column(c.Key("question")).Gap(8).Padding(12).Radius(10).Background(p.amber.Alpha(0.1)).InsetShadow(0, 0, 0, 1, p.amber.Alpha(0.35)).Children(func() {
-		ui.Text(c, t.Agent+" asks").FontSize(10.5).Bold().LetterSpacing(0.6).TextColor(p.amber)
+		ui.Text(c, t.Agent+T(" asks")).FontSize(10.5).Bold().LetterSpacing(0.6).TextColor(p.amber)
 		ui.Text(c, q.Text).FontSize(13).Wrap().Selectable()
 		if len(q.Options) > 0 {
 			ui.Row(c).Gap(6).Wrap().Children(func() {
@@ -1185,17 +1225,17 @@ func questionCard(c *ui.Context, p palette, b *board, t *Task) {
 func replyHint(t *Task) string {
 	if t.Status == Running {
 		if liveAgents[t.Agent] {
-			return "Tell " + t.Agent + " something while it works: it reads it at its next step"
+			return fmt.Sprintf(T("Tell %s something while it works: it reads it at its next step"), t.Agent)
 		}
-		return "Tell " + t.Agent + " something: it gets it when this turn ends"
+		return fmt.Sprintf(T("Tell %s something: it gets it when this turn ends"), t.Agent)
 	}
 	if t.Question != nil {
-		return "Answer " + t.Agent + "'s question"
+		return fmt.Sprintf(T("Answer %s's question"), t.Agent)
 	}
 	if t.Status == Confirm {
-		return "Reply to revise the plan, or confirm it to build"
+		return T("Reply to revise the plan, or confirm it to build")
 	}
-	return "Reply to " + t.Agent + ": ask for changes or the next step"
+	return fmt.Sprintf(T("Reply to %s: ask for changes or the next step"), t.Agent)
 }
 
 // otherAgentRow brings in another agent: to review at a gate, the task's
@@ -1218,18 +1258,18 @@ func (b *board) otherAgentRow(c *ui.Context, p palette, t *Task) {
 	}
 	ui.Column(c.Key("other-agent")).Gap(8).Padding(10).Radius(controlRadius).Background(p.column).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "Another agent").FontSize(12).TextColor(p.muted).Shrink(0)
-			ui.Select(c.Key("reviewer"), &b.reviewer, agentNames).Label("Another agent").Grow(1).MinWidth(0)
+			ui.Text(c, T("Another agent")).FontSize(12).TextColor(p.muted).Shrink(0)
+			ui.Select(c.Key("reviewer"), &b.reviewer, agentNames).Label(T("Another agent")).Grow(1).MinWidth(0)
 			if canReview {
-				ui.Select(c.Key("rounds"), &b.rounds, roundChoices).Label("Rounds").Width(110)
+				ui.Select(c.Key("rounds"), &b.rounds, roundChoices).Label(T("Rounds")).Width(110)
 			}
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			if canReview && button(c, p, "review", "Start review", iconEye, secondary).
+			if canReview && button(c, p, "review", T("Start review"), iconEye, secondary).
 				Tooltip("It reviews, "+t.Agent+" revises, for up to the rounds chosen; an approval ends it early").Clicked() {
 				b.review(t, b.reviewer, slices.Index(roundChoices, b.rounds)+1)
 			}
-			if canHandOff && button(c, p, "handoff", "Hand off", iconArrow, ghost).
+			if canHandOff && button(c, p, "handoff", T("Hand off"), iconArrow, ghost).
 				Tooltip("A new task: "+b.reviewer+" reviews and continues the work, on the same branch").Clicked() {
 				b.handoff(t, b.reviewer)
 			}
@@ -1237,7 +1277,7 @@ func (b *board) otherAgentRow(c *ui.Context, p palette, t *Task) {
 	})
 }
 
-var roundChoices = []string{"1 round", "2 rounds", "3 rounds"}
+var roundChoices = []string{T("1 round"), T("2 rounds"), T("3 rounds")}
 
 // ── changes ─────────────────────────────────────────────────────────────────
 
@@ -1256,7 +1296,7 @@ func branchLine(c *ui.Context, p palette, t *Task) {
 			diffStat(c, p, t.Changes.Added, t.Changes.Deleted)
 		}
 		if t.Merged {
-			pill(c, "merged", p.brand)
+			pill(c, T("merged"), p.brand)
 		}
 	}).Tooltip(ws.Worktree)
 }
@@ -1365,7 +1405,7 @@ func (b *board) changesView(c *ui.Context, p palette, t *Task) {
 	box.Children(func() {
 		switch {
 		case t.Status == Running && (d == nil || d.task != t):
-			ui.Text(c, "The changes show when the turn ends.").FontSize(12).TextColor(p.muted)
+			ui.Text(c, T("The changes show when the turn ends.")).FontSize(12).TextColor(p.muted)
 			return
 		case d == nil || d.task != t || d.loading:
 			ui.Spinner(c)
@@ -1374,7 +1414,7 @@ func (b *board) changesView(c *ui.Context, p palette, t *Task) {
 			ui.Text(c, d.err).FontSize(12).TextColor(p.red).Wrap()
 			return
 		case len(d.files) == 0:
-			ui.Text(c, "No changes on "+t.WS.Branch+" yet.").FontSize(12).TextColor(p.muted)
+			ui.Text(c, T("No changes on ")+t.WS.Branch+" yet.").FontSize(12).TextColor(p.muted)
 			return
 		}
 		ui.Scroll(c.Key("files")).MaxHeight(150).Gap(2).Padding(4).Radius(controlRadius).Background(p.column).Children(func() {
@@ -1392,7 +1432,7 @@ func (b *board) changesView(c *ui.Context, p palette, t *Task) {
 				row.Children(func() {
 					ui.Text(c, f.Path).FontSize(12).Font("monospace").MaxLines(1).Grow(1).Shrink(1).MinWidth(0)
 					if f.Added < 0 {
-						ui.Text(c, "binary").FontSize(11).TextColor(p.muted)
+						ui.Text(c, T("binary")).FontSize(11).TextColor(p.muted)
 					} else {
 						diffStat(c, p, f.Added, f.Deleted)
 					}
