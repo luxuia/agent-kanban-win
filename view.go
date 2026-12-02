@@ -497,10 +497,9 @@ func (b *board) composerView(c *ui.Context, p palette) {
 			ui.Select(c.Key("context"), &b.contextChoice, b.projectChoices()).Label(T("Context")).Width(140).Tooltip(T("Attach a project's context and home directory to this task"))
 			ui.TextInput(c.Key("model"), &b.model).Placeholder(T("Model (default)")).Label(T("Model")).Width(140)
 			ui.Row(c).Grow(1).MinWidth(220).Gap(6).AlignItems(ui.Center).Children(func() {
-				if button(c, p, "choose-dir", "", iconFolder, ghost).Label(T("Choose folder")).Tooltip(T("Choose folder")).Clicked() {
-					b.chooseFolder(b.dir, func(dir string) { b.dir = dir })
-				}
-				ui.TextInput(c.Key("dir"), &b.dir).Placeholder(T("Working directory")).Label(T("Working directory")).Grow(1).Font("monospace").FontSize(12)
+				ui.Icon(c, iconFolder).Size(12, 12).TextColor(p.muted)
+				ui.Text(c, b.effectiveDir()).FontSize(11).Font("monospace").TextColor(p.muted).Shrink(1).MinWidth(0).MaxLines(1).
+					Tooltip(T("Inherited from the project"))
 			})
 			ui.TextInput(c.Key("title"), &b.title).Placeholder(T("Title (optional)")).Label(T("Title")).Width(160)
 		})
@@ -535,7 +534,7 @@ func (b *board) composerView(c *ui.Context, p palette) {
 				}
 			})
 		})
-		ui.Text(c, T("Runs headless with permissions bypassed: pick a folder you trust it with.")).FontSize(11).TextColor(p.muted).Wrap()
+		ui.Text(c, T("Runs headless with permissions bypassed: the folder comes from the project.")).FontSize(11).TextColor(p.muted).Wrap()
 	})
 }
 
@@ -652,11 +651,10 @@ func (b *board) quickAddView(c *ui.Context, p palette) {
 				b.quick, b.quickAdding = "", false
 			}
 		})
-		// The folder it works in: the last one chosen, a click to choose another.
-		ui.Row(c).Children(func() {
-			if button(c, p, "quick-dir", filepath.Base(expandHome(b.dir)), iconFolder, ghost).Label(T("Folder")).Tooltip(b.dir + ": click to choose another folder").Shrink(1).MinWidth(0).Clicked() {
-				b.chooseFolder(b.dir, func(dir string) { b.dir = dir })
-			}
+		// The folder comes from the selected project, not from this form.
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, iconFolder).Size(12, 12).TextColor(p.muted)
+			ui.Text(c, b.effectiveDir()).FontSize(10.5).Font("monospace").TextColor(p.muted).Shrink(1).MinWidth(0).MaxLines(1)
 		})
 	})
 }

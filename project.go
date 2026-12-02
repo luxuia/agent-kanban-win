@@ -109,6 +109,15 @@ func (b *board) removeProject(id int) {
 }
 
 // projectChoices is the list for the composer's context picker.
+// effectiveDir is the folder a new task will use: the selected project's
+// home directory, or the board's remembered folder when no project is set.
+func (b *board) effectiveDir() string {
+	if p := b.projectNamed(b.contextChoice); p != nil {
+		return p.Dir
+	}
+	return b.dir
+}
+
 func (b *board) projectChoices() []string {
 	out := []string{"None"}
 	for _, p := range b.Projects {
