@@ -215,8 +215,10 @@ func (b *board) sidebarView(c *ui.Context, p palette) {
 				ui.Text(c, T("Drop a folder here")).FontSize(10.5).TextColor(p.muted)
 			})
 		})
-		if pr := b.project(b.ActiveProject); pr != nil {
-			b.projectConfig(c, p, pr)
+		if b.projectEditing {
+			if pr := b.project(b.ActiveProject); pr != nil {
+				b.projectConfig(c, p, pr)
+			}
 		}
 		b.schedulesView(c, p)
 		b.terminalRow(c, p)

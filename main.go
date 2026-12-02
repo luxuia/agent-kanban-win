@@ -194,12 +194,13 @@ type board struct {
 	Schedules      []*Schedule
 	NextScheduleID int
 	// Projects group tasks by folder, context and home directory.
-	Projects      []*Project
-	NextProjectID int
-	ActiveProject int
-	contextChoice string                     // the composer's context picker, by project name
-	terms         map[int]*terminal.Terminal // live task terminals, not saved
-	termErr       map[int]string
+	Projects       []*Project
+	NextProjectID  int
+	ActiveProject  int
+	projectEditing bool                       // the selected project's config panel is open
+	contextChoice  string                     // the composer's context picker, by project name
+	terms          map[int]*terminal.Terminal // live task terminals, not saved
+	termErr        map[int]string
 
 	path            string
 	worktrees       string // where tasks' worktrees go

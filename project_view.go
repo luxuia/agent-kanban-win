@@ -25,6 +25,12 @@ func (b *board) projectRow(c *ui.Context, p palette, pr *Project) {
 		b.dir = pr.Dir
 		b.save()
 	}
+	if row.DoubleClicked() { // double-click opens this project's settings
+		b.ActiveProject = pr.ID
+		b.contextChoice = pr.Name
+		b.dir = pr.Dir
+		b.projectEditing = true
+	}
 	row.Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconFolder).Size(12, 12).TextColor(p.muted)
@@ -70,8 +76,10 @@ func (b *board) projectConfig(c *ui.Context, p palette, pr *Project) {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			if button(c, p, "project-save", T("Save"), nil, primary).Height(26).Padding(0, 10).Clicked() {
 				b.save()
+				b.projectEditing = false
 			}
 			if button(c, p, "project-remove", T("Delete project"), iconTrash, danger).Height(26).Padding(0, 8).Clicked() {
+				b.projectEditing = false
 				b.removeProject(pr.ID)
 			}
 		})
