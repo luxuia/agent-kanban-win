@@ -53,8 +53,12 @@ jobs:
         run: |
           $exe = 'build/windows-amd64/Agent Kanban.exe'
           if (-not (Test-Path $exe)) { throw "missing $exe" }
+          $files = @($exe)
+          # The embedded terminal needs Ghostty VT beside the exe.
+          $dll = 'build/windows-amd64/ghostty-vt.dll'
+          if (Test-Path $dll) { $files += $dll }
           $zip = "agent-kanban-win-$env:VERSION.zip"
-          Compress-Archive -Path $exe -DestinationPath $zip -Force
+          Compress-Archive -Path $files -DestinationPath $zip -Force
           "zip=$zip" >> $env:GITHUB_OUTPUT
           Write-Host "Packaged: $zip"
 

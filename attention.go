@@ -135,7 +135,7 @@ func (b *board) trayMenu(show func()) []*mygo.MenuItem {
 		items = append(items, &mygo.MenuItem{Label: fmt.Sprintf("%d running", n), Disabled: true})
 	}
 	return append(items, mygo.Separator(),
-		&mygo.MenuItem{Label: "New Task…", Click: do(func() { b.composing = true })},
+		&mygo.MenuItem{Label: "New Task…", Click: do(func() { b.openComposer() })},
 		&mygo.MenuItem{Label: "Open Agent Kanban", Click: do(func() {})},
 		mygo.Separator(),
 		&mygo.MenuItem{Role: mygo.RoleQuit})

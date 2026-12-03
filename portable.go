@@ -5,13 +5,16 @@ package main
 // Doing the copy in Go keeps every platform on the same path.
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // posixShell finds a shell for setup.sh. On Windows, Git for Windows ships
@@ -66,6 +69,82 @@ func openURL(url string) error {
 		return exec.Command("open", url).Run()
 	default:
 		return exec.Command("xdg-open", url).Run()
+	}
+}
+
+var windowsVar = regexp.MustCompile(`%([^%]+)%`)
+
+// mergeWindowsPath gives a GUI app the PATH a fresh cmd.exe would see. A
+// process started by a launcher can inherit a stale PATH even though the
+// user's CLI installers already updated the registry (Qoder puts qodercli.exe
+// in ~/.qoder/bin/qodercli, for example). Missing entries are appended; the
+// inherited PATH keeps priority.
+func mergeWindowsPath() {
+	current := os.Getenv("PATH")
+	seen := map[string]bool{}
+	has := func(dir string) bool {
+		key := strings.ToLower(filepath.Clean(dir))
+		if seen[key] {
+			return true
+		}
+		seen[key] = true
+		for _, p := range filepath.SplitList(current) {
+			if strings.EqualFold(filepath.Clean(p), filepath.Clean(dir)) {
+				return true
+			}
+		}
+		return false
+	}
+	var add []string
+	appendDir := func(dir string) {
+		if dir != "" && !has(dir) {
+			add = append(add, dir)
+		}
+	}
+
+	for _, key := range []string{
+		`HKCU\Environment`,
+		`HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment`,
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		out, err := command(ctx, "", "reg", "query", key, "/v", "Path").Output()
+		cancel()
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			i := strings.Index(line, "REG_")
+			if i < 0 {
+				continue
+			}
+			rest := line[i:]
+			j := strings.IndexAny(rest, " \t")
+			if j < 0 {
+				continue
+			}
+			value := strings.TrimSpace(rest[j:])
+			value = windowsVar.ReplaceAllStringFunc(value, func(m string) string {
+				return os.Getenv(strings.Trim(m, "%"))
+			})
+			for _, dir := range filepath.SplitList(value) {
+				appendDir(dir)
+			}
+		}
+	}
+
+	home, _ := os.UserHomeDir()
+	for _, dir := range []string{
+		filepath.Join(home, ".qoder", "bin", "qodercli"),
+		filepath.Join(home, ".qoder", "entry"),
+		filepath.Join(home, ".qoder-cn", "bin", "qoderclicn"),
+		filepath.Join(home, ".local", "bin"),
+	} {
+		if _, err := os.Stat(dir); err == nil {
+			appendDir(dir)
+		}
+	}
+	if len(add) > 0 {
+		os.Setenv("PATH", current+string(os.PathListSeparator)+strings.Join(add, string(os.PathListSeparator)))
 	}
 }
 

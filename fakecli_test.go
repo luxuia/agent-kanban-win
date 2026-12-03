@@ -21,6 +21,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// The fake CLIs speak pipes, not PTYs: keep the legacy drivers for the
+	// existing suite. PTY tests opt out with t.Setenv.
+	os.Setenv("AGENT_KANBAN_LEGACY_DRIVERS", "1")
 	name := os.Getenv("FAKE_CLI")
 	if name == "" && len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "-fake=") {
 		name = strings.TrimPrefix(os.Args[1], "-fake=")

@@ -190,7 +190,11 @@ func (b *board) sidebarView(c *ui.Context, p palette) {
 			ui.Text(c, T("Agent Kanban")).FontSize(14).Bold()
 		})
 		if button(c, p, "new-task", T("New task"), iconPlus, primary).FillWidth().Clicked() {
-			b.composing = !b.composing
+			if b.composing {
+				b.composing = false
+			} else {
+				b.openComposer()
+			}
 		}
 		b.waitingRow(c, p)
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(18, 6, 6, 6).Children(func() {
@@ -535,6 +539,15 @@ func (b *board) composerView(c *ui.Context, p palette) {
 					b.composing = false
 				}
 			})
+		})
+		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.TextInput(c.Key("session-search"), &b.sessionSearch).Placeholder(T("Search CLI history…")).Label(T("Import session")).Width(220)
+			ui.Select(c.Key("import-session"), &b.sessionChoice, b.importChoices()).Width(320).
+				Tooltip(T("Pick a historical CLI session: the new task resumes that exact session"))
+			disabled := !b.importLoaded || b.sessionChoice == "" || b.sessionChoice == T("None")
+			if buttonIf(c, p, "import-session", T("Import"), iconPlus, secondary, disabled).Clicked() {
+				b.importSelected()
+			}
 		})
 		ui.Text(c, T("Runs headless with permissions bypassed: the folder comes from the project.")).FontSize(11).TextColor(p.muted).Wrap()
 	})

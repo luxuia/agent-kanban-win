@@ -200,6 +200,8 @@ type board struct {
 	projectEditing bool                       // the selected project's config panel is open
 	contextChoice  string                     // the composer's context picker, by project name
 	terms          map[int]*terminal.Terminal // live task terminals, not saved
+	ptys           map[string]*TaskSession    // PTY sessions, keyed by task + agent (a reviewer has its own)
+	perception     *perception                // hook / transcript / screen state
 	termErr        map[int]string
 
 	path            string
@@ -217,11 +219,15 @@ type board struct {
 	showIdleAgents  bool              // show CLIs that have spent no tokens yet
 	win             *mygo.Window      // the main window, for Windows title-bar buttons
 	composing       bool              // the new-task composer is open
-	quickAdding     bool              // the To Do column's quick add is open
-	quick           string            // its text
-	quickAgent      string            // and its agent
-	repeat          string            // the composer's Repeat: once, or a schedule's
-	at              string            // and its time
+	sessionSearch   string            // search box for importing a CLI history session
+	sessionChoice   string            // selected import session label
+	importCache     []ImportSession   // history sessions, loaded when the composer opens
+	importLoaded    bool
+	quickAdding     bool   // the To Do column's quick add is open
+	quick           string // its text
+	quickAgent      string // and its agent
+	repeat          string // the composer's Repeat: once, or a schedule's
+	at              string // and its time
 	runs            map[int]context.CancelFunc
 	inboxes         map[int]chan string // the running turns' messages, of the live agents
 	queue           []*Task             // tasks whose turn waits for a slot, first come first
@@ -268,7 +274,17 @@ func newBoard(path string) *board {
 		b.contextChoice = "None"
 	}
 	b.terms = map[int]*terminal.Terminal{}
+	b.ptys = map[string]*TaskSession{}
+	b.perception = newPerception(nil)
 	for _, t := range b.Tasks {
+		if fi, err := os.Stat(t.Dir); err != nil || !fi.IsDir() {
+			fallback := b.LastDir
+			if fi, err := os.Stat(fallback); err != nil || !fi.IsDir() {
+				fallback, _ = os.UserHomeDir()
+			}
+			t.addLog("── the task's folder no longer exists (" + t.Dir + "); using " + fallback)
+			t.Dir = fallback
+		}
 		switch t.Status {
 		case Running: // the app quit under it
 			b.quitUnder(t)
@@ -604,8 +620,7 @@ func (b *board) turn(t *Task, prompt string, o turnOpts) {
 	if o.reviewer != "" {
 		agent = o.reviewer
 	}
-	drive := drivers[agent]
-	if drive == nil {
+	if specFor(agent).Bin == "" {
 		t.Status, t.Err = Failed, "unknown agent "+agent
 		b.save()
 		return
@@ -739,7 +754,16 @@ func (b *board) turn(t *Task, prompt string, o turnOpts) {
 			head, _ = git(ws.Worktree, "rev-parse", "HEAD")
 		}
 		trim = spellings(task.Dir)
-		r, err := drive(ctx, task, log)
+		var r result
+		if os.Getenv("AGENT_KANBAN_LEGACY_DRIVERS") != "" && drivers[agent] != nil {
+			r, err = drivers[agent](ctx, task, log) // test harness / opt-out
+		} else {
+			var sess *TaskSession
+			sess, err = b.sessionFor(task, sessionKey(t.ID, agent))
+			if err == nil {
+				r, err = b.drivePTY(ctx, task, log, sess)
+			}
+		}
 		if ctx.Err() != nil {
 			err = ctx.Err() // a stopped agent reports its kill ("signal: killed"), not why
 		}
@@ -827,6 +851,37 @@ func (b *board) watchQuotas(update func(func())) {
 		case <-every.C:
 		case <-b.quotaKick:
 			time.Sleep(10 * time.Second) // let the CLI record the turn first
+		}
+	}
+}
+
+// watchSessions keeps Activity in step with the Terminal tab even when no
+// turn is running: typing into a resumed CLI produces new transcript lines,
+// and those are mirrored into the task's log. The snapshot of open sessions
+// is taken on the main thread; the CLI reads happen off it.
+func (b *board) watchSessions(update func(func())) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	type session struct {
+		agent, dir string
+		taskID     int
+	}
+	for range ticker.C {
+		var sessions []session
+		update(func() {
+			for _, s := range b.ptys {
+				if s == nil {
+					continue
+				}
+				sessions = append(sessions, session{agent: s.Agent, dir: s.Dir, taskID: s.TaskID})
+			}
+		})
+		for _, s := range sessions {
+			spec := specFor(s.agent)
+			if spec.Bin == "" {
+				continue
+			}
+			b.perception.syncTranscript(s.taskID, spec, s.dir, time.Time{})
 		}
 	}
 }
@@ -1121,17 +1176,30 @@ func (b *board) undo(t *Task) {
 	}()
 }
 
-// takeOver makes a Claude Code session you ran in a terminal a task of the
-// board: a reply resumes it, in its folder, where its work is. The watcher
-// leaves it to the task from then on.
+// takeOver makes a session you ran in a terminal a task of the board: a
+// reply resumes it, in its folder, where its work is. The watcher leaves it
+// to the task from then on. Works for every CLI with an AgentSpec.
 func (b *board) takeOver(s *Session) *Task {
-	if s.Agent != "claude" || s.Working || s.ID == "" {
+	if s == nil || s.Working || s.ID == "" || specFor(s.Agent).Bin == "" {
 		return nil
 	}
+	dir := s.Dir
+	note := ""
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		fallback := b.effectiveDir()
+		if fi, err := os.Stat(fallback); err != nil || !fi.IsDir() {
+			fallback, _ = os.UserHomeDir()
+		}
+		note = "── the session's folder no longer exists (" + dir + "); using " + fallback
+		dir = fallback
+	}
 	b.NextID++
-	t := &Task{ID: b.NextID, Title: s.Title, Prompt: s.Title, Agent: "claude", Model: s.Model, Dir: s.Dir, Status: Review, InPlace: true,
-		SessionRef: s.ID, SessionIDs: []string{s.ID}, Runs: 1, Stage: "build", Doing: "terminal"}
-	t.addLog("── taken over from a Claude Code session in a terminal (" + s.ID + "): replies resume it here")
+	t := &Task{ID: b.NextID, Title: s.Title, Prompt: s.Title, Agent: s.Agent, Model: s.Model, Dir: dir, Status: Review, InPlace: true,
+		SessionRef: s.ID, SessionIDs: []string{s.ID}, Runs: 1, Stage: "build"}
+	if note != "" {
+		t.addLog(note)
+	}
+	t.addLog("── taken over from a " + specFor(s.Agent).Label + " session in a terminal (" + s.ID + "): replies resume it here")
 	for _, line := range s.Recent {
 		t.addLog(line)
 	}
@@ -1269,12 +1337,13 @@ func (b *board) remove(t *Task) {
 // system's bare PATH, the PATH of the user's login shell: the agents' CLIs
 // are on it (~/.local/bin, Homebrew, npm). Run from a terminal, it has it.
 func useShellPath() {
-	if os.Getenv("TERM") != "" {
+	if runtime.GOOS == "windows" {
+		// A GUI app may inherit a stale PATH from its launcher. Merge the
+		// registry PATH and known CLI dirs so agent binaries resolve.
+		mergeWindowsPath()
 		return
 	}
-	if runtime.GOOS == "windows" {
-		// A Windows GUI app already inherits the user's PATH from the
-		// registry (npm, scoop, etc.). There is no login shell to read.
+	if os.Getenv("TERM") != "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1305,12 +1374,27 @@ func markedPath(out []byte) string {
 var trayIcon []byte
 
 func main() {
+	// A CLI hook calls the same exe with --hook: forward its JSON to the
+	// loopback receiver and exit, never blocking the agent.
+	if len(os.Args) > 1 && os.Args[1] == "--hook" {
+		os.Exit(runHookCLI())
+	}
 	useShellPath()
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		log.Fatal(err)
 	}
 	b := newBoard(filepath.Join(dir, "agent-kanban", "board.json"))
+	// Hook events identify a task by its folder or session id. Registration
+	// into the CLI's settings is opt-in; receiving is harmless.
+	startHookServer(func(ev HookEvent) {
+		for _, t := range b.Tasks {
+			if ev.SessionID != "" && t.SessionRef == ev.SessionID || ev.CWD != "" && t.Dir == ev.CWD {
+				b.perception.onHook(t.ID, ev)
+				return
+			}
+		}
+	})
 	// A fixed port, so agents outside the board keep its address; another
 	// port if it is taken, and no server for them.
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", outsidePort))
@@ -1352,6 +1436,28 @@ func main() {
 		})
 		b.win = win
 		b.update = win.Update
+		b.perception.setEventSink(func(pane int, evs []transcriptEvent) {
+			b.update(func() {
+				t := b.task(pane)
+				if t == nil {
+					return
+				}
+				added := false
+				for _, ev := range evs {
+					for _, tool := range ev.Tools {
+						t.addLog("▸ " + tool)
+						added = true
+					}
+					if ev.Text != "" {
+						t.addLog(ev.Text)
+						added = true
+					}
+				}
+				if added {
+					b.save()
+				}
+			})
+		})
 		b.focused, b.badge, b.copyText = win.IsFocused, mygo.App.SetBadgeCount, mygo.Clipboard.WriteText
 		b.notify = func(n notice) {
 			if !mygo.NotificationsSupported() { // `go run .`: only the packaged app can
@@ -1391,6 +1497,7 @@ func main() {
 			}
 		}()
 		go b.watchQuotas(win.Update)
+		go b.watchSessions(win.Update)
 		go func() { // watch the agents run outside the board
 			w := newWatcher()
 			for {
